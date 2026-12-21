@@ -280,18 +280,46 @@ def test_normalize_location(location, region):
     assert client_module.normalize_location(location) == region
 
 
+def _denied(operation, headers=None):
+    return ClientError(
+        {
+            "Error": {"Code": "AccessDenied", "Message": "Access Denied"},
+            "ResponseMetadata": {"HTTPStatusCode": 403, "HTTPHeaders": headers or {}},
+        },
+        operation,
+    )
+
+
 class _DeniedClient:
-    def __init__(self, headers):
-        self.headers = headers
+    """GetBucketLocation and HeadBucket both refused, with the given headers."""
+
+    def __init__(self, location_headers, head_headers=None):
+        self.location_headers = location_headers
+        self.head_headers = head_headers or {}
+        self.head_calls = 0
 
     def get_bucket_location(self, Bucket):
-        raise ClientError(
-            {
-                "Error": {"Code": "AccessDenied", "Message": "Access Denied"},
-                "ResponseMetadata": {"HTTPHeaders": self.headers},
-            },
-            "GetBucketLocation",
-        )
+        raise _denied("GetBucketLocation", self.location_headers)
+
+    def head_bucket(self, Bucket):
+        self.head_calls += 1
+        raise _denied("HeadBucket", self.head_headers)
+
+
+class _LocationDeniedClient:
+    """A real (moto) client whose IAM policy denies only GetBucketLocation.
+
+    S3 sends no region header on a denial from the user's own policy.
+    """
+
+    def __init__(self, client):
+        self._client = client
+
+    def get_bucket_location(self, Bucket):
+        raise _denied("GetBucketLocation")
+
+    def head_bucket(self, Bucket):
+        return self._client.head_bucket(Bucket=Bucket)
 
 
 class _Session:
@@ -303,14 +331,53 @@ class _Session:
 
 
 def test_denied_lookup_uses_the_region_header():
-    session = _Session(_DeniedClient({"x-amz-bucket-region": "ca-central-1"}))
-    assert client_module.resolve_region(session, "b") == "ca-central-1"
+    client = _DeniedClient({"x-amz-bucket-region": "ca-central-1"})
+    assert client_module.resolve_region(_Session(client), "b") == "ca-central-1"
+    assert client.head_calls == 0
 
 
-def test_denied_lookup_without_a_header_fails_clearly():
+def test_denied_lookup_without_a_header_uses_head_bucket(aws):
+    real = boto3.client("s3", region_name="us-east-1")
+    real.create_bucket(
+        Bucket="eu-bucket",
+        CreateBucketConfiguration={"LocationConstraint": "eu-west-2"},
+    )
+    session = _Session(_LocationDeniedClient(real))
+    assert client_module.resolve_region(session, "eu-bucket") == "eu-west-2"
+
+
+def test_denied_head_bucket_uses_its_region_header():
+    client = _DeniedClient({}, {"x-amz-bucket-region": "us-west-2"})
+    assert client_module.resolve_region(_Session(client), "b") == "us-west-2"
+
+
+def test_both_lookups_denied_fail_clearly():
     session = _Session(_DeniedClient({}))
-    with pytest.raises(client_module.RegionLookupError, match="Set `region`"):
+    with pytest.raises(client_module.RegionLookupError) as raised:
         client_module.resolve_region(session, "b")
+    message = str(raised.value)
+    assert "GetBucketLocation" in message
+    assert "HeadBucket" in message
+    assert "Set `region`" in message
+
+
+def test_head_bucket_without_a_region_fails_clearly():
+    class _NoHeaderHead(_DeniedClient):
+        def head_bucket(self, Bucket):
+            return {"ResponseMetadata": {"HTTPHeaders": {}}}
+
+    with pytest.raises(client_module.RegionLookupError, match="HeadBucket named no region"):
+        client_module.resolve_region(_Session(_NoHeaderHead({})), "b")
+
+
+def test_configured_region_skips_both_lookups(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("no region lookup should run")
+
+    monkeypatch.setattr(client_module, "resolve_region", fail)
+    bucket = S3Bucket("k", "s", "b", region="ap-south-1")
+    assert bucket.region == "ap-south-1"
+    assert bucket.client.meta.region_name == "ap-south-1"
 
 
 def test_missing_required_settings_fail_clearly(aws):

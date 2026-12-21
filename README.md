@@ -20,7 +20,7 @@ so the connection form stays the same.
 | `bucket` | Yes | The bucket name. |
 | `path_prefix` | No | The folder to read. Leave it empty to read from the bucket root. |
 | `incremental_mode` | No | Defaults to `true`. When `false`, every sync reads every object. |
-| `region` | No | The bucket's region. When empty, the tap calls `GetBucketLocation`. |
+| `region` | No | The bucket's region. When empty, the tap looks it up. |
 | `start_date` | No | The tap ignores objects last modified before this date and time. |
 | `lookback_minutes` | No | Defaults to 60. How far back each sync checks again for late objects. |
 | `exclude_pattern` | No | A regular expression. The tap ignores objects whose key matches it. |
@@ -41,10 +41,11 @@ other value is a config error, so a bad value never turns into a full read.
 that aren't data, such as manifests. For example, `(^|/)manifest\.json$`
 excludes every `manifest.json`.
 
-The IAM user needs `s3:ListBucket` and `s3:GetObject`. Without `region`, it
-also needs `s3:GetBucketLocation`. If that call is denied, the tap reads the
-region from the `x-amz-bucket-region` header of the error. If the header is
-missing, the tap stops and asks you to set `region`.
+The IAM user needs `s3:ListBucket` and `s3:GetObject`. Nothing else is
+required. Without `region`, the tap finds the bucket's region itself. It tries
+`GetBucketLocation` first, and uses `HeadBucket` when that is denied, which
+`s3:ListBucket` already allows. If both fail, the tap stops and asks you to
+set `region`.
 
 The tap treats `path_prefix` as a folder. `exports`, `exports/` and
 `/exports/` all read `exports/`. None of them read `exports2/`.

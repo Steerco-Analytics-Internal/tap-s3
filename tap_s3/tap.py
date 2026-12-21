@@ -144,7 +144,7 @@ class TapS3(Tap):
             th.StringType,
             description=(
                 "The bucket's AWS region. Leave it empty to look it up with "
-                "GetBucketLocation."
+                "GetBucketLocation, or HeadBucket when that is denied."
             ),
         ),
         th.Property(
