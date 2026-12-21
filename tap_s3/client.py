@@ -61,24 +61,47 @@ def normalize_location(location: Optional[str]) -> str:
     return location
 
 
-def resolve_region(session: "boto3.Session", bucket: str) -> str:
-    """Find the bucket's region with GetBucketLocation.
+def _region_header(response: dict) -> Optional[str]:
+    """The `x-amz-bucket-region` header of an S3 response or error, if any."""
+    headers = response.get("ResponseMetadata", {}).get("HTTPHeaders", {})
+    region = headers.get("x-amz-bucket-region")
+    return str(region) if region else None
 
-    When that call is denied, S3 often still names the region in the
-    `x-amz-bucket-region` header of the error, so that header is used next.
+
+def resolve_region(session: "boto3.Session", bucket: str) -> str:
+    """Find the bucket's region.
+
+    GetBucketLocation comes first. When it is denied, S3 often still names
+    the region in the `x-amz-bucket-region` header of the error. A denial
+    that comes from the user's own IAM policy carries no such header, so
+    HeadBucket comes next. It needs only `s3:ListBucket`, and S3 names the
+    region in its headers whether it answers or refuses.
     """
     client = session.client("s3", region_name="us-east-1")
     try:
         response = client.get_bucket_location(Bucket=bucket)
-    except ClientError as err:
-        headers = err.response.get("ResponseMetadata", {}).get("HTTPHeaders", {})
-        region = headers.get("x-amz-bucket-region")
+    except ClientError as location_err:
+        region = _region_header(location_err.response)
         if region:
-            return str(region)
+            return region
+        try:
+            region = _region_header(client.head_bucket(Bucket=bucket))
+        except ClientError as head_err:
+            region = _region_header(head_err.response)
+            if region:
+                return region
+            raise RegionLookupError(
+                f"Could not find the region of bucket {bucket!r}. "
+                f"GetBucketLocation failed: {location_err}. "
+                f"HeadBucket failed: {head_err}. Set `region` in the config."
+            ) from head_err
+        if region:
+            return region
         raise RegionLookupError(
-            f"Could not find the region of bucket {bucket!r}: {err}. "
-            "Set `region` in the config."
-        ) from err
+            f"Could not find the region of bucket {bucket!r}. "
+            f"GetBucketLocation failed: {location_err}. "
+            "HeadBucket named no region. Set `region` in the config."
+        ) from location_err
     return normalize_location(response.get("LocationConstraint"))
 
 

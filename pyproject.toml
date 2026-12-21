@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "tap-s3"
-version = "1.1.1"
+version = "1.1.2"
 description = "`tap-s3` is a Singer tap that reads tabular files from an AWS S3 bucket, built with the Meltano SDK for Singer Taps."
 authors = ["Steerco Analytics"]
 license = "Apache 2.0"
@@ -12,6 +12,9 @@ singer-sdk = "^0.33.1"
 boto3 = "^1.28"
 pyarrow = ">=12"
 ijson = "^3.2"
+# singer-sdk 0.33 imports `fs`, which needs pkg_resources. setuptools 81
+# removed it, so a fresh install fails to start without this pin.
+setuptools = "<81"
 
 [tool.poetry.dev-dependencies]
 pytest = "^6.2.5"

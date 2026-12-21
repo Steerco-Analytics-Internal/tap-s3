@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.2
+
+### Fixed
+
+- The tap no longer needs `s3:GetBucketLocation`. When that call is denied
+  and S3 names no region, the tap reads the region from `HeadBucket`, which
+  `s3:ListBucket` allows. Before, discovery stopped with a region error for
+  an IAM user that could list and read the bucket.
+- A fresh install starts again. The tap pins `setuptools` below 81, which
+  still ships the `pkg_resources` module that singer-sdk needs.
+
 ## 1.1.1
 
 ### Fixed
